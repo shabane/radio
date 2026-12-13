@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - master # Triggers when you push to the master branch
+  schedule:
+    - cron: "0 */6 * * *" # Rebuild periodically to pick up new tracks in station submodules
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -29,6 +32,8 @@ jobs:
         run: npm ci
 
       - name: Build Application 🔨
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npm run build
 
       - name: Deploy to Target Repo 🚀
@@ -36,5 +41,5 @@ jobs:
         with:
           folder: dist # The folder the action should deploy (Vue build output)
           repository-name: js-radio/js-radio.github.io # Target repo inside your org
-          branch: main # Deployment branch (usually main for user/org pages repos)
+          branch: master # Deployment branch for js-radio.github.io GitHub Pages
           token: ${{ secrets.DEPLOY_TOKEN }} # PAT token with write access to js-radio/js-radio.github.io

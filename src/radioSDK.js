@@ -86,22 +86,44 @@ export class Radio extends RadioBase {
   }
 
   listStation() {
-    return cachedGet(this.api_stations)
-      .then((stations) => {
-        let station_list = [];
-        for (let station of stations) {
-          if (station.git_url) {
-            station_list.push(
-              new Station(station.name, this.#git_url2repo_url(station.git_url))
-            );
-          }
+    const baseUrl = process.env.BASE_URL || "/";
+    return axios
+      .get(`${baseUrl}stations.json`, { timeout: 5000 })
+      .then((res) => {
+        const list = res.data && Array.isArray(res.data.stations) ? res.data.stations : [];
+        if (list.length === 0) {
+          throw new Error("Empty static stations.json");
         }
-        return station_list;
+        return list.map(
+          (s) =>
+            new Station(
+              s.name,
+              null,
+              "/files/musics",
+              "/files/bg",
+              Array.isArray(s.musics) ? s.musics : null,
+              s.bgUrl || defaultBg
+            )
+        );
       })
-      .catch((err) => {
-        console.error("Failed to fetch stations:", err);
-        throw err;
-      });
+      .catch(() =>
+        cachedGet(this.api_stations)
+          .then((stations) => {
+            let station_list = [];
+            for (let station of stations) {
+              if (station.git_url) {
+                station_list.push(
+                  new Station(station.name, this.#git_url2repo_url(station.git_url))
+                );
+              }
+            }
+            return station_list;
+          })
+          .catch((err) => {
+            console.error("Failed to fetch stations:", err);
+            throw err;
+          })
+      );
   }
 
   #git_url2repo_url(url) {
@@ -114,14 +136,28 @@ export class Radio extends RadioBase {
 }
 
 class Station {
-  constructor(name, url, music_sub = "/files/musics", bg_sub = "/files/bg") {
+  constructor(
+    name,
+    url,
+    music_sub = "/files/musics",
+    bg_sub = "/files/bg",
+    prefetchedMusics = null,
+    prefetchedBgUrl = null
+  ) {
     this.name = name;
     this.url = url;
     this.music_sub = music_sub;
     this.bg_sub = bg_sub;
+    this.prefetchedMusics = prefetchedMusics;
+    this.prefetchedBgUrl = prefetchedBgUrl;
   }
 
   listMusic() {
+    if (Array.isArray(this.prefetchedMusics)) {
+      return Promise.resolve(
+        this.prefetchedMusics.map((m) => new Music(m.name, m.url, m.length))
+      );
+    }
     return cachedGet(this.url + this.music_sub)
       .then((musics) => {
         let music_list = [];
@@ -169,6 +205,9 @@ class Station {
   }
 
   getBackgroundUrl() {
+    if (this.prefetchedBgUrl) {
+      return Promise.resolve(this.prefetchedBgUrl);
+    }
     return cachedGet(this.url + this.bg_sub)
       .then((files) => {
         for (let file of files) {

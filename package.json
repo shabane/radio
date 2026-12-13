@@ -4,6 +4,8 @@
   "private": true,
   "scripts": {
     "serve": "vue-cli-service serve",
+    "generate:stations": "node scripts/generate-stations.js",
+    "prebuild": "node scripts/generate-stations.js",
     "build": "vue-cli-service build",
     "lint": "vue-cli-service lint"
   },
