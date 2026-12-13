@@ -80,6 +80,43 @@ class RadioBase {
   }
 }
 
+async function fetchStaticStations(baseUrl) {
+  if (typeof DecompressionStream === "undefined") {
+    throw new Error("DecompressionStream not supported");
+  }
+  const response = await fetch(`${baseUrl}stations.dat`);
+  if (!response.ok || !response.body) {
+    throw new Error(`HTTP ${response.status}`);
+  }
+  const decompressedStream = response.body.pipeThrough(
+    new DecompressionStream("gzip")
+  );
+  const text = await new Response(decompressedStream).text();
+  const parsed = JSON.parse(text);
+  const list = parsed && Array.isArray(parsed.s) ? parsed.s : [];
+  if (list.length === 0) {
+    throw new Error("Empty static stations.dat");
+  }
+  return list.map((s) => {
+    const base = s.b || "";
+    const musics = Array.isArray(s.m)
+      ? s.m.map((name) => ({
+          name,
+          url: base + encodeURIComponent(name),
+          length: 0,
+        }))
+      : null;
+    return new Station(
+      s.n,
+      null,
+      "/files/musics",
+      "/files/bg",
+      musics,
+      s.bg || defaultBg
+    );
+  });
+}
+
 export class Radio extends RadioBase {
   constructor() {
     super();
@@ -87,43 +124,24 @@ export class Radio extends RadioBase {
 
   listStation() {
     const baseUrl = process.env.BASE_URL || "/";
-    return axios
-      .get(`${baseUrl}stations.json`, { timeout: 5000 })
-      .then((res) => {
-        const list = res.data && Array.isArray(res.data.stations) ? res.data.stations : [];
-        if (list.length === 0) {
-          throw new Error("Empty static stations.json");
-        }
-        return list.map(
-          (s) =>
-            new Station(
-              s.name,
-              null,
-              "/files/musics",
-              "/files/bg",
-              Array.isArray(s.musics) ? s.musics : null,
-              s.bgUrl || defaultBg
-            )
-        );
-      })
-      .catch(() =>
-        cachedGet(this.api_stations)
-          .then((stations) => {
-            let station_list = [];
-            for (let station of stations) {
-              if (station.git_url) {
-                station_list.push(
-                  new Station(station.name, this.#git_url2repo_url(station.git_url))
-                );
-              }
+    return fetchStaticStations(baseUrl).catch(() =>
+      cachedGet(this.api_stations)
+        .then((stations) => {
+          let station_list = [];
+          for (let station of stations) {
+            if (station.git_url) {
+              station_list.push(
+                new Station(station.name, this.#git_url2repo_url(station.git_url))
+              );
             }
-            return station_list;
-          })
-          .catch((err) => {
-            console.error("Failed to fetch stations:", err);
-            throw err;
-          })
-      );
+          }
+          return station_list;
+        })
+        .catch((err) => {
+          console.error("Failed to fetch stations:", err);
+          throw err;
+        })
+    );
   }
 
   #git_url2repo_url(url) {

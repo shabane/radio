@@ -2,11 +2,13 @@
 /* eslint-disable no-console */
 const fs = require("fs");
 const path = require("path");
+const zlib = require("zlib");
 const axios = require("axios");
 
 const ROOT_DIR = path.resolve(__dirname, "..");
 const GITMODULES_PATH = path.join(ROOT_DIR, ".gitmodules");
-const OUTPUT_PATH = path.join(ROOT_DIR, "public", "stations.json");
+const OUTPUT_PATH = path.join(ROOT_DIR, "public", "stations.dat");
+const LEGACY_JSON_PATH = path.join(ROOT_DIR, "public", "stations.json");
 
 const AUDIO_EXTENSIONS = new Set([
   ".mp3",
@@ -65,37 +67,29 @@ function readStationFromDisk(station) {
   }
 
   const rawBase = `https://raw.githubusercontent.com/${station.owner}/${station.repo}/HEAD`;
-  const musicFiles = fs
+  const m = fs
     .readdirSync(musicsDir, { withFileTypes: true })
     .filter((entry) => entry.isFile() && isValidAudio(entry.name))
-    .sort((a, b) => a.name.localeCompare(b.name));
+    .map((entry) => entry.name)
+    .sort((a, b) => a.localeCompare(b));
 
-  const musics = musicFiles.map((entry) => {
-    const fullPath = path.join(musicsDir, entry.name);
-    const stat = fs.statSync(fullPath);
-    return {
-      name: entry.name,
-      url: `${rawBase}/files/musics/${encodeGitHubPath(entry.name)}`,
-      length: stat.size / Math.pow(2, 20),
-    };
-  });
-
-  let bgUrl = null;
+  let bg = null;
   const bgDir = path.join(stationDir, "files", "bg");
   if (fs.existsSync(bgDir)) {
     const bgFiles = fs.readdirSync(bgDir);
     for (const fmt of VALID_BG_NAMES) {
       if (bgFiles.includes(fmt)) {
-        bgUrl = `${rawBase}/files/bg/${encodeGitHubPath(fmt)}`;
+        bg = `${rawBase}/files/bg/${encodeGitHubPath(fmt)}`;
         break;
       }
     }
   }
 
   return {
-    name: station.name,
-    musics,
-    bgUrl,
+    n: station.name,
+    b: `${rawBase}/files/musics/`,
+    bg,
+    m,
   };
 }
 
@@ -106,26 +100,32 @@ async function fetchStationFromGitHub(station, headers) {
     timeout: 15000,
   });
 
-  const musics = (Array.isArray(musicRes.data) ? musicRes.data : [])
-    .filter((item) => item.type === "file" && item.download_url && isValidAudio(item.name))
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .map((item) => ({
-      name: item.name,
-      url: item.download_url,
-      length: (item.size || 0) / Math.pow(2, 20),
-    }));
+  const files = (Array.isArray(musicRes.data) ? musicRes.data : []).filter(
+    (item) => item.type === "file" && item.download_url && isValidAudio(item.name)
+  );
 
-  let bgUrl = null;
+  // Derive the exact branch-qualified raw base URL from the first track if available
+  let musicBase = `https://raw.githubusercontent.com/${station.owner}/${station.repo}/HEAD/files/musics/`;
+  if (files.length > 0 && files[0].download_url) {
+    const idx = files[0].download_url.lastIndexOf("/");
+    if (idx !== -1) {
+      musicBase = files[0].download_url.slice(0, idx + 1);
+    }
+  }
+
+  const m = files.map((item) => item.name).sort((a, b) => a.localeCompare(b));
+
+  let bg = null;
   try {
     const bgRes = await axios.get(`${baseApi}/files/bg`, {
       headers,
       timeout: 15000,
     });
-    const files = Array.isArray(bgRes.data) ? bgRes.data : [];
+    const bgFiles = Array.isArray(bgRes.data) ? bgRes.data : [];
     for (const fmt of VALID_BG_NAMES) {
-      const match = files.find((f) => f.name === fmt && f.download_url);
+      const match = bgFiles.find((f) => f.name === fmt && f.download_url);
       if (match) {
-        bgUrl = match.download_url;
+        bg = match.download_url;
         break;
       }
     }
@@ -134,25 +134,27 @@ async function fetchStationFromGitHub(station, headers) {
   }
 
   return {
-    name: station.name,
-    musics,
-    bgUrl,
+    n: station.name,
+    b: musicBase,
+    bg,
+    m,
   };
 }
 
 async function main() {
   if (!fs.existsSync(GITMODULES_PATH)) {
-    console.warn(".gitmodules not found, skipping stations.json generation.");
+    console.warn(".gitmodules not found, skipping stations.dat generation.");
     return;
   }
 
   let existingByName = new Map();
   if (fs.existsSync(OUTPUT_PATH)) {
     try {
-      const prev = JSON.parse(fs.readFileSync(OUTPUT_PATH, "utf8"));
-      if (Array.isArray(prev.stations)) {
-        for (const s of prev.stations) {
-          if (s && s.name) existingByName.set(s.name, s);
+      const compressed = fs.readFileSync(OUTPUT_PATH);
+      const prev = JSON.parse(zlib.gunzipSync(compressed).toString("utf8"));
+      if (Array.isArray(prev.s)) {
+        for (const s of prev.s) {
+          if (s && s.n) existingByName.set(s.n, s);
         }
       }
     } catch {
@@ -175,14 +177,14 @@ async function main() {
   for (const station of stationDefs) {
     const fromDisk = readStationFromDisk(station);
     if (fromDisk) {
-      console.log(`[stations] ${station.name}: ${fromDisk.musics.length} tracks (disk)`);
+      console.log(`[stations] ${station.name}: ${fromDisk.m.length} tracks (disk)`);
       results.push(fromDisk);
       continue;
     }
 
     try {
       const fromApi = await fetchStationFromGitHub(station, headers);
-      console.log(`[stations] ${station.name}: ${fromApi.musics.length} tracks (github-api)`);
+      console.log(`[stations] ${station.name}: ${fromApi.m.length} tracks (github-api)`);
       results.push(fromApi);
     } catch (err) {
       const fallback = existingByName.get(station.name);
@@ -195,23 +197,26 @@ async function main() {
     }
   }
 
+  const payload = JSON.stringify({
+    g: Math.floor(Date.now() / 1000),
+    s: results,
+  });
+  const compressed = zlib.gzipSync(Buffer.from(payload, "utf8"), { level: 9 });
+
   fs.mkdirSync(path.dirname(OUTPUT_PATH), { recursive: true });
-  fs.writeFileSync(
-    OUTPUT_PATH,
-    JSON.stringify(
-      {
-        generatedAt: new Date().toISOString(),
-        stations: results,
-      },
-      null,
-      2
-    ) + "\n",
-    "utf8"
+  fs.writeFileSync(OUTPUT_PATH, compressed);
+
+  if (fs.existsSync(LEGACY_JSON_PATH)) {
+    fs.unlinkSync(LEGACY_JSON_PATH);
+  }
+
+  const totalTracks = results.reduce((acc, s) => acc + (s.m ? s.m.length : 0), 0);
+  console.log(
+    `Generated ${OUTPUT_PATH} (${(compressed.length / 1024).toFixed(1)} KiB) with ${results.length} stations and ${totalTracks} tracks.`
   );
-  console.log(`Generated ${OUTPUT_PATH} with ${results.length} stations.`);
 }
 
 main().catch((err) => {
-  console.error("Failed to generate stations.json:", err);
+  console.error("Failed to generate stations.dat:", err);
   process.exit(1);
 });
