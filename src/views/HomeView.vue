@@ -343,6 +343,7 @@ export default {
       needsResyncOnPlay: false,
       pendingStreamStart: false,
       stoppedByError: false,
+      awaitingUserGesture: false,
     };
   },
   computed: {
@@ -384,16 +385,42 @@ export default {
       if (playPromise && typeof playPromise.catch === "function") {
         playPromise.catch((err) => {
           if (err && err.name === "NotAllowedError") {
-            // Browser blocked autoplay; leave paused and re-sync when user presses play
+            // Browser blocked autoplay; leave paused and re-sync/resume on user gesture
             this.played = false;
             this.show_music_loading = false;
             if (this.is_streaming) {
               this.needsResyncOnPlay = true;
             }
+            this.attachGestureResume();
           } else {
             console.warn("Audio playback failed:", err);
           }
         });
+      }
+    },
+
+    attachGestureResume() {
+      if (this.awaitingUserGesture || this.isUnmounted) return;
+      this.awaitingUserGesture = true;
+      const onGesture = () => {
+        this.detachGestureResume();
+        if (this.isUnmounted || this.played) return;
+        const player = this.$refs.playerRef;
+        if (player && player.src) {
+          this.playAudioSafe(player);
+        }
+      };
+      this._gestureResumeHandler = onGesture;
+      window.addEventListener("pointerdown", onGesture, { once: true });
+      window.addEventListener("keydown", onGesture, { once: true });
+    },
+
+    detachGestureResume() {
+      this.awaitingUserGesture = false;
+      if (this._gestureResumeHandler) {
+        window.removeEventListener("pointerdown", this._gestureResumeHandler);
+        window.removeEventListener("keydown", this._gestureResumeHandler);
+        this._gestureResumeHandler = null;
       }
     },
 
@@ -739,6 +766,7 @@ export default {
           const player = this.$refs.playerRef;
           if (player && this.current_music) {
             player.src = this.current_music.url;
+            this.playAudioSafe(player);
           }
           if (bgUrl) {
             this.bgUrl = bgUrl;
@@ -856,6 +884,7 @@ export default {
     this.isUnmounted = true;
     this.currentLoadId = null;
     this.clearStreamSlotTimer();
+    this.detachGestureResume();
     if (this.errorRetryTimer) {
       clearTimeout(this.errorRetryTimer);
       this.errorRetryTimer = null;
