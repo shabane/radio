@@ -80,18 +80,35 @@ class RadioBase {
   }
 }
 
+function encodeGitHubPath(relPath) {
+  return relPath
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+}
+
 async function fetchStaticStations(baseUrl) {
-  if (typeof DecompressionStream === "undefined") {
-    throw new Error("DecompressionStream not supported");
-  }
   const response = await fetch(`${baseUrl}stations.dat`);
-  if (!response.ok || !response.body) {
+  if (!response.ok) {
     throw new Error(`HTTP ${response.status}`);
   }
-  const decompressedStream = response.body.pipeThrough(
-    new DecompressionStream("gzip")
-  );
-  const text = await new Response(decompressedStream).text();
+  const buffer = await response.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  const isGzip = bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+
+  let text;
+  if (isGzip) {
+    if (typeof DecompressionStream === "undefined") {
+      throw new Error("DecompressionStream not supported");
+    }
+    const stream = new Blob([bytes]).stream().pipeThrough(
+      new DecompressionStream("gzip")
+    );
+    text = await new Response(stream).text();
+  } else {
+    text = new TextDecoder("utf-8").decode(bytes);
+  }
+
   const parsed = JSON.parse(text);
   const list = parsed && Array.isArray(parsed.s) ? parsed.s : [];
   if (list.length === 0) {
@@ -102,7 +119,7 @@ async function fetchStaticStations(baseUrl) {
     const musics = Array.isArray(s.m)
       ? s.m.map((name) => ({
           name,
-          url: base + encodeURIComponent(name),
+          url: base + encodeGitHubPath(name),
           length: 0,
         }))
       : null;
