@@ -259,8 +259,8 @@
       <div class="w-12 h-12 rounded-full bg-red-500/10 flex items-center justify-center text-red-500 mb-2">
         <AlertTriangle class="w-6 h-6" />
       </div>
-      <h3 class="text-lg font-bold">خطا در بارگذاری رادیو</h3>
-      <p class="text-zinc-300 text-sm leading-relaxed" style="direction: rtl;">
+      <h3 class="text-lg font-bold">Failed to Load Radio</h3>
+      <p class="text-zinc-300 text-sm leading-relaxed">
         {{ errorMessage }}
       </p>
       <div class="flex gap-3 w-full justify-center mt-2">
@@ -269,7 +269,7 @@
           class="border-primary text-primary hover:bg-primary hover:text-white transition-colors px-6"
           @click="retryLastAction"
         >
-          تلاش مجدد
+          Retry
         </Button>
         <Button
           v-if="stations"
@@ -277,7 +277,7 @@
           class="text-zinc-400 hover:text-white transition-colors px-6"
           @click="errorMessage = null"
         >
-          بستن
+          Close
         </Button>
       </div>
     </div>
@@ -538,7 +538,7 @@ export default {
         .then((musics) => {
           if (this.currentLoadId !== loadId || this.isUnmounted) return;
           if (!musics || musics.length === 0) {
-            throw new Error("این ایستگاه در حال حاضر آهنگی ندارد.");
+            throw new Error("This station currently has no tracks.");
           }
 
           let newMusicPos = rnd(musics.length);
@@ -670,7 +670,7 @@ export default {
           if (this.currentLoadId !== loadId || this.isUnmounted) return;
           this.stations = station_list;
           if (!station_list || station_list.length === 0) {
-            throw new Error("هیچ ایستگاه رادیویی در دسترس نیست.");
+            throw new Error("No radio stations are available.");
           }
 
           if (this.current_station_position_num === null) {
@@ -687,7 +687,7 @@ export default {
           if (!payload || this.currentLoadId !== loadId || this.isUnmounted) return;
           const { station_list, musics } = payload;
           if (!musics || musics.length === 0) {
-            throw new Error("هیچ آهنگی برای ایستگاه فعلی پیدا نشد.");
+            throw new Error("No tracks found for the current station.");
           }
           currentMusicsRef = musics;
           this.musics = musics;
@@ -727,7 +727,7 @@ export default {
                 this.pendingStreamStart = false;
                 this.pending_station_position_num = null;
                 this.show_loading = false;
-                this.errorMessage = "هیچ آهنگی برای پخش زنده پیدا نشد.";
+                this.errorMessage = "No tracks found for live stream.";
               }
             }
           });
@@ -757,16 +757,16 @@ export default {
       if (err.response) {
         const status = err.response.status;
         if (status === 403) {
-          this.errorMessage = "تعداد درخواست‌های ارسالی به سرور گیت‌هاب بیش از حد مجاز است (خطای ۴۰۳). لطفاً کمی صبر کنید یا از فیلترشکن/VPN استفاده کنید.";
+          this.errorMessage = "GitHub API rate limit exceeded (403). Please wait a moment or try again later.";
         } else if (status === 404) {
-          this.errorMessage = "منابع پیدا نشدند (خطای ۴۰۴).";
+          this.errorMessage = "Resources not found (404).";
         } else {
-          this.errorMessage = `خطای سرور (${status}). لطفاً دوباره تلاش کنید.`;
+          this.errorMessage = `Server error (${status}). Please try again.`;
         }
       } else if (err.request) {
-        this.errorMessage = "خطا در اتصال به شبکه. لطفاً اتصال اینترنت خود را بررسی کنید.";
+        this.errorMessage = "Network connection error. Please check your internet connection.";
       } else {
-        this.errorMessage = err.message || "خطایی رخ داده است. لطفاً دوباره تلاش کنید.";
+        this.errorMessage = err.message || "An error occurred. Please try again.";
       }
     },
 
@@ -781,7 +781,7 @@ export default {
         this.played = false;
         this.stoppedByError = true;
         this.clearStreamSlotTimer();
-        this.errorMessage = "پخش موسیقی با خطا مواجه شد. ایستگاه یا منابع صوتی ممکن است موقتاً در دسترس نباشند.";
+        this.errorMessage = "Audio playback failed. The station or audio source may be temporarily unavailable.";
       } else {
         if (this.errorRetryTimer) {
           clearTimeout(this.errorRetryTimer);
