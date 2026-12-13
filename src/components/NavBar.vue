@@ -5,13 +5,13 @@
         <Button
           variant="outline"
           size="icon"
-          class="bg-zinc-900/40 backdrop-blur-md border-white/10 text-white hover:bg-white/20 hover:text-white rounded-xl"
+          class="bg-zinc-900/85 border-white/10 text-white hover:bg-zinc-800 hover:text-white rounded-xl"
         >
           <Menu class="w-5 h-5" />
         </Button>
       </SheetTrigger>
       <SheetContent
-        class="bg-zinc-950/80 backdrop-blur-xl border-white/10 text-white w-[250px] sm:w-[300px]"
+        class="bg-zinc-950/95 border-white/10 text-white w-[250px] sm:w-[300px]"
       >
         <SheetHeader class="border-b border-white/10 pb-4 mb-4">
           <SheetTitle class="text-white flex justify-center items-center gap-2">
@@ -73,8 +73,10 @@ export default {
   },
   methods: {
     downloadCurrentSong() {
-      var song_src = document.getElementById("player").src;
-      window.open(song_src);
+      const player = document.getElementById("player");
+      if (player && player.src) {
+        window.open(player.src, "_blank", "noopener,noreferrer");
+      }
     },
   },
 };

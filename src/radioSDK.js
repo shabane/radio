@@ -1,4 +1,77 @@
 import axios from "axios";
+import defaultBg from "@/assets/bg.webm";
+
+const CACHE_PREFIX = "radio_gh_cache_v1:";
+const CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const inFlightRequests = new Map();
+
+function readCache(key) {
+  try {
+    const raw = localStorage.getItem(CACHE_PREFIX + key);
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+function writeCache(key, entry) {
+  try {
+    localStorage.setItem(CACHE_PREFIX + key, JSON.stringify(entry));
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
+
+function cachedGet(url) {
+  const cached = readCache(url);
+  const now = Date.now();
+
+  if (cached && now - cached.timestamp < CACHE_TTL_MS) {
+    return Promise.resolve(cached.data);
+  }
+
+  if (inFlightRequests.has(url)) {
+    return inFlightRequests.get(url);
+  }
+
+  const headers = {};
+  if (cached && cached.etag) {
+    headers["If-None-Match"] = cached.etag;
+  }
+
+  const request = axios
+    .get(url, {
+      headers,
+      validateStatus: (status) => (status >= 200 && status < 300) || status === 304,
+    })
+    .then((res) => {
+      if (res.status === 304 && cached) {
+        writeCache(url, { ...cached, timestamp: Date.now() });
+        return cached.data;
+      }
+      const etag = res.headers?.etag || res.headers?.ETag || null;
+      writeCache(url, {
+        data: res.data,
+        etag,
+        timestamp: Date.now(),
+      });
+      return res.data;
+    })
+    .catch((err) => {
+      // Stale-while-revalidate fallback on rate limit or network failure
+      if (cached && cached.data) {
+        return cached.data;
+      }
+      throw err;
+    })
+    .finally(() => {
+      inFlightRequests.delete(url);
+    });
+
+  inFlightRequests.set(url, request);
+  return request;
+}
 
 class RadioBase {
   constructor() {
@@ -13,14 +86,15 @@ export class Radio extends RadioBase {
   }
 
   listStation() {
-    return axios
-      .get(this.api_stations)
+    return cachedGet(this.api_stations)
       .then((stations) => {
         let station_list = [];
-        for (let station of stations.data) {
-          station_list.push(
-            new Station(station.name, this.#git_url2repo_url(station.git_url))
-          );
+        for (let station of stations) {
+          if (station.git_url) {
+            station_list.push(
+              new Station(station.name, this.#git_url2repo_url(station.git_url))
+            );
+          }
         }
         return station_list;
       })
@@ -48,11 +122,10 @@ class Station {
   }
 
   listMusic() {
-    return axios
-      .get(this.url + this.music_sub)
+    return cachedGet(this.url + this.music_sub)
       .then((musics) => {
         let music_list = [];
-        for (let music of musics.data) {
+        for (let music of musics) {
           if (this.isValidMusic(music.download_url)) {
             music_list.push(
               new Music(
@@ -96,21 +169,20 @@ class Station {
   }
 
   getBackgroundUrl() {
-    return axios
-      .get(this.url + this.bg_sub)
+    return cachedGet(this.url + this.bg_sub)
       .then((files) => {
-        for (let file of files.data) {
+        for (let file of files) {
           for (let fmt of this.validBgForamts) {
             if (file.name === fmt) {
               return file.download_url;
             }
           }
         }
-        return "https://github.com/shabane/radio/blob/master/src/assets/bg.gif?raw=true";
+        return defaultBg;
       })
       .catch((err) => {
         console.error(`Failed to fetch background for station ${this.name}:`, err);
-        throw err;
+        return defaultBg;
       });
   }
 

@@ -22,11 +22,24 @@ function getCookie(name) {
   return null;
 }
 
+let volSaveTimer = null;
+
 export function setVol(vol) {
-  setCookie("volume", vol);
+  const clamped = Math.min(1, Math.max(0, Number(vol) || 0));
+  if (volSaveTimer) {
+    clearTimeout(volSaveTimer);
+  }
+  volSaveTimer = setTimeout(() => {
+    setCookie("volume", clamped);
+    volSaveTimer = null;
+  }, 200);
 }
 
 export function getVol() {
-  let vol = getCookie("volume") ? getCookie("volume") : 1;
-  return vol;
+  const raw = getCookie("volume");
+  const parsed = raw !== null ? parseFloat(raw) : 1;
+  if (!Number.isFinite(parsed)) {
+    return 1;
+  }
+  return Math.min(1, Math.max(0, parsed));
 }

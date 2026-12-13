@@ -3,7 +3,30 @@
     class="home min-h-screen flex flex-col justify-between"
     :class="{ 'is-playing': played }"
   >
+    <!-- Isolated GPU-composited background layer -->
+    <div class="fixed inset-0 -z-10 overflow-hidden pointer-events-none transform-gpu bg-[#1e1e1e]">
+      <video
+        ref="bgVideoRef"
+        v-if="isVideoBackground"
+        :src="bgUrl"
+        autoplay
+        loop
+        muted
+        playsinline
+        class="w-full h-full object-cover"
+      />
+      <img
+        v-else
+        :src="bgUrl"
+        alt=""
+        class="w-full h-full object-cover"
+      />
+      <div class="absolute inset-0 bg-black/25"></div>
+    </div>
+
     <audio
+      ref="playerRef"
+      preload="metadata"
       controls
       autoplay
       id="player"
@@ -12,18 +35,18 @@
       @error="handleAudioError"
       @loadstart="show_music_loading = true"
       @loadedmetadata="handleMetadataLoaded"
+      @canplay="handleCanPlay"
+      @playing="handlePlaying"
       @timeupdate="handleTimeUpdate"
-      @pause="played = false"
-      @play="played = true"
-    >
-      <source src="" type="audio/ogg" />
-    </audio>
+      @pause="handleAudioPause"
+      @play="handleAudioPlay"
+    ></audio>
 
     <!-- Fullscreen Button -->
     <Button
       variant="outline"
       size="icon"
-      class="fixed top-4 left-6 z-50 bg-zinc-900/40 backdrop-blur-md border-white/10 text-white hover:bg-white/20 hover:text-white rounded-xl transition-all"
+      class="fixed top-4 left-6 z-50 bg-zinc-900/85 border-white/10 text-white hover:bg-zinc-800 hover:text-white rounded-xl transition-colors"
       @click="toggleFullscreen"
     >
       <Maximize v-if="!isFullscreen" class="w-5 h-5" />
@@ -32,13 +55,13 @@
 
     <!-- Song Info Display -->
     <div
-      v-if="current_music && stations && stations[current_station_position_num] && !isFullscreen"
+      v-if="current_music && (is_streaming || (stations && stations[current_station_position_num])) && !isFullscreen"
       class="fixed top-[15%] left-1/2 -translate-x-1/2 w-full text-center px-4"
     >
       <h2
         class="text-xl md:text-2xl font-medium text-primary uppercase tracking-widest mb-2 drop-shadow-md"
       >
-        {{ stations[current_station_position_num].name }}
+        {{ is_streaming ? "Stream" : stations[current_station_position_num].name }}
       </h2>
       <h1
         class="text-4xl md:text-6xl font-bold m-0 drop-shadow-lg tracking-wide text-white"
@@ -50,7 +73,7 @@
     <!-- Bottom Player Bar -->
     <Card
       v-show="!isFullscreen"
-      class="fixed bottom-[5%] left-1/2 -translate-x-1/2 w-[95%] border-white/10 bg-zinc-900/40 backdrop-blur-md shadow-2xl rounded-2xl flex flex-col p-4 md:p-6 gap-3 md:gap-4 z-50 text-white transition-all duration-500 ease-in-out"
+      class="fixed bottom-[5%] left-1/2 -translate-x-1/2 w-[95%] border-white/10 bg-zinc-900/85 shadow-2xl rounded-2xl flex flex-col p-4 md:p-6 gap-3 md:gap-4 z-50 text-white"
     >
       <CardContent class="p-0 flex flex-col gap-4 md:gap-6">
         <!-- Station Selection Chips with horizontal scroll and buttons for mobile -->
@@ -126,7 +149,7 @@
               <!-- Loading Ring -->
               <svg
                 v-if="show_loading || show_music_loading"
-                class="absolute inset-0 w-full h-full animate-spin text-primary drop-shadow-[0_0_10px_rgba(165,105,189,0.8)]"
+                class="absolute inset-0 w-full h-full animate-spin text-primary"
                 viewBox="0 0 100 100"
               >
                 <circle
@@ -144,7 +167,7 @@
               <!-- Progress Ring for Stations -->
               <svg
                 v-else-if="!is_streaming"
-                class="absolute inset-0 w-full h-full -rotate-90 text-primary drop-shadow-[0_0_8px_rgba(165,105,189,0.5)]"
+                class="absolute inset-0 w-full h-full -rotate-90 text-primary"
                 viewBox="0 0 100 100"
               >
                 <circle
@@ -156,16 +179,16 @@
                   stroke-width="4"
                 />
                 <circle
+                  ref="progressCircle"
                   cx="50"
                   cy="50"
                   r="46"
                   fill="none"
-                  :stroke="progressColor"
+                  stroke="rgb(59, 130, 246)"
                   stroke-width="4"
-                  :stroke-dasharray="289"
-                  :stroke-dashoffset="289 - (currentTime / duration || 0) * 289"
+                  stroke-dasharray="289"
+                  stroke-dashoffset="289"
                   stroke-linecap="round"
-                  class="transition-all duration-300 ease-linear"
                 />
               </svg>
 
@@ -231,7 +254,7 @@
     <!-- Error Display State -->
     <div
       v-if="errorMessage"
-      class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[90%] max-w-md p-6 bg-zinc-950/90 backdrop-blur-xl border border-white/10 rounded-2xl text-white text-center shadow-2xl z-50 flex flex-col items-center gap-4 animate-in fade-in zoom-in-95 duration-200"
+      class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[90%] max-w-md p-6 bg-zinc-950/95 border border-white/10 rounded-2xl text-white text-center shadow-2xl z-50 flex flex-col items-center gap-4"
     >
       <div class="w-12 h-12 rounded-full bg-red-500/10 flex items-center justify-center text-red-500 mb-2">
         <AlertTriangle class="w-6 h-6" />
@@ -264,10 +287,15 @@
 <script>
 import { Radio } from "@/radioSDK";
 import { rnd, getVol, setVol } from "@/tools";
+import defaultBg from "@/assets/bg.webm";
 import { Play, Pause, Volume2, Radio as RadioIcon, Maximize, Minimize, ChevronLeft, ChevronRight, AlertTriangle } from "lucide-vue-next";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { Card, CardContent } from "@/components/ui/card";
+
+const PROGRESS_CIRCUMFERENCE = 289;
+const STREAM_EPOCH = 1700000000000;
+const STREAM_SLOT_MS = 4 * 60 * 1000;
 
 export default {
   name: "HomeView",
@@ -301,35 +329,139 @@ export default {
       show_loading: false,
       show_music_loading: false,
       played: false,
-      currentTime: 0,
-      duration: 100,
+      bgUrl: defaultBg,
       pending_station_position_num: null,
       currentLoadId: null,
       isFullscreen: false,
       errorMessage: null,
       consecutiveAudioErrors: 0,
+      isUnmounted: false,
+      lastProgressUpdate: 0,
+      errorRetryTimer: null,
+      streamSlotTimer: null,
+      streamShouldSeek: false,
+      needsResyncOnPlay: false,
+      pendingStreamStart: false,
+      stoppedByError: false,
     };
   },
   computed: {
-    progressColor() {
-      let ratio = this.currentTime / this.duration || 0;
-      // Blue: rgb(59, 130, 246) to Red: rgb(239, 68, 68)
-      let r = Math.round(59 + (239 - 59) * ratio);
-      let g = Math.round(130 + (68 - 130) * ratio);
-      let b = Math.round(246 + (68 - 246) * ratio);
-      return `rgb(${r}, ${g}, ${b})`;
+    isVideoBackground() {
+      return /\.(webm|mp4)(\?.*)?$/i.test(this.bgUrl || "");
     },
   },
   methods: {
     handleTimeUpdate(e) {
-      if (!e.target) return;
-      this.currentTime = e.target.currentTime;
-      this.duration = e.target.duration || 100;
+      if (!e.target || this.is_streaming) return;
+      const now = performance.now();
+      if (now - this.lastProgressUpdate < 250) return;
+      this.lastProgressUpdate = now;
+
+      const circle = this.$refs.progressCircle;
+      if (!circle) return;
+
+      const duration = e.target.duration;
+      const ratio = duration && isFinite(duration) ? Math.min(1, Math.max(0, e.target.currentTime / duration)) : 0;
+      circle.style.strokeDashoffset = String(PROGRESS_CIRCUMFERENCE - ratio * PROGRESS_CIRCUMFERENCE);
+
+      const r = Math.round(59 + (239 - 59) * ratio);
+      const g = Math.round(130 + (68 - 130) * ratio);
+      const b = Math.round(246 + (68 - 246) * ratio);
+      circle.style.stroke = `rgb(${r}, ${g}, ${b})`;
+    },
+
+    resetProgressRing() {
+      const circle = this.$refs.progressCircle;
+      if (circle) {
+        circle.style.strokeDashoffset = String(PROGRESS_CIRCUMFERENCE);
+        circle.style.stroke = "rgb(59, 130, 246)";
+      }
+    },
+
+    playAudioSafe(player) {
+      if (!player) return;
+      const playPromise = player.play();
+      if (playPromise && typeof playPromise.catch === "function") {
+        playPromise.catch((err) => {
+          if (err && err.name === "NotAllowedError") {
+            // Browser blocked autoplay; leave paused and re-sync when user presses play
+            this.played = false;
+            this.show_music_loading = false;
+            if (this.is_streaming) {
+              this.needsResyncOnPlay = true;
+            }
+          } else {
+            console.warn("Audio playback failed:", err);
+          }
+        });
+      }
+    },
+
+    handleAudioPause() {
+      this.played = false;
+      if (this.is_streaming) {
+        this.needsResyncOnPlay = true;
+      }
+    },
+
+    handleAudioPlay() {
+      this.played = true;
+      if (this.is_streaming && this.needsResyncOnPlay) {
+        this.needsResyncOnPlay = false;
+        const player = this.$refs.playerRef;
+        if (!player || this.all_musics.length === 0) return;
+
+        const now = Date.now();
+        const currentSlot = Math.floor((now - STREAM_EPOCH) / STREAM_SLOT_MS);
+        const slotMusic = this.all_musics[currentSlot % this.all_musics.length];
+        if (slotMusic && this.current_music && slotMusic.url === this.current_music.url) {
+          this.syncStreamPosition(player, now);
+          this.scheduleNextStreamSlot(now);
+        } else {
+          this.startStream();
+        }
+      }
+    },
+
+    clearStreamSlotTimer() {
+      if (this.streamSlotTimer) {
+        clearTimeout(this.streamSlotTimer);
+        this.streamSlotTimer = null;
+      }
+    },
+
+    scheduleNextStreamSlot(now = Date.now()) {
+      this.clearStreamSlotTimer();
+      const msIntoSlot = (now - STREAM_EPOCH) % STREAM_SLOT_MS;
+      const delay = Math.max(1000, STREAM_SLOT_MS - msIntoSlot + 50);
+      this.streamSlotTimer = setTimeout(() => {
+        this.streamSlotTimer = null;
+        if (!this.isUnmounted && this.is_streaming && this.played) {
+          this.startStream();
+        }
+      }, delay);
+    },
+
+    syncStreamPosition(audio, now = Date.now()) {
+      if (!audio || !audio.duration || !isFinite(audio.duration)) return;
+      const passedSeconds = ((now - STREAM_EPOCH) % STREAM_SLOT_MS) / 1000;
+      audio.currentTime = passedSeconds % audio.duration;
+    },
+
+    handleCanPlay() {
+      this.show_music_loading = false;
+      this.consecutiveAudioErrors = 0;
+    },
+
+    handlePlaying() {
+      this.show_music_loading = false;
+      this.consecutiveAudioErrors = 0;
+      this.played = true;
     },
 
     updateVolume(val) {
-      const vol = val[0] || 0;
-      let player = document.getElementById("player");
+      const vol = val && val[0] !== undefined ? val[0] : 0;
+      const player = this.$refs.playerRef;
       if (player) {
         player.volume = vol / 100;
       }
@@ -337,6 +469,9 @@ export default {
     },
 
     changeStation(index) {
+      this.pendingStreamStart = false;
+      this.needsResyncOnPlay = false;
+      this.clearStreamSlotTimer();
       if (this.current_station_position_num !== index || this.is_streaming) {
         this.is_streaming = false;
         this.pending_station_position_num = index;
@@ -345,49 +480,50 @@ export default {
     },
 
     startStream() {
-      if (this.all_musics.length === 0) return;
-      this.pending_station_position_num = 'stream';
+      if (this.isUnmounted) return;
+      if (this.all_musics.length === 0) {
+        this.pendingStreamStart = true;
+        this.pending_station_position_num = "stream";
+        this.show_loading = true;
+        return;
+      }
+      this.pendingStreamStart = false;
+      this.pending_station_position_num = "stream";
       this.show_loading = true;
       this.errorMessage = null;
+      this.stoppedByError = false;
       const loadId = Date.now();
       this.currentLoadId = loadId;
 
       const now = Date.now();
-      const EPOCH = 1700000000000;
-      const HOUR_MS = 60 * 60 * 1000;
-      const currentHour = Math.floor((now - EPOCH) / HOUR_MS);
-
-      const songIndex = currentHour % this.all_musics.length;
+      const currentSlot = Math.floor((now - STREAM_EPOCH) / STREAM_SLOT_MS);
+      const songIndex = currentSlot % this.all_musics.length;
       const newMusic = this.all_musics[songIndex];
 
-      if (this.currentLoadId !== loadId) return;
+      if (this.currentLoadId !== loadId || this.isUnmounted) return;
       this.is_streaming = true;
+      this.streamShouldSeek = true;
+      this.needsResyncOnPlay = false;
       this.pending_station_position_num = null;
       this.current_music = newMusic;
-      
-      const player = document.getElementById("player");
-      if (player) {
+      this.bgUrl = defaultBg;
+
+      const player = this.$refs.playerRef;
+      if (player && newMusic) {
         player.src = newMusic.url;
+        this.playAudioSafe(player);
       }
+      this.scheduleNextStreamSlot(now);
       this.show_loading = false;
-      this.consecutiveAudioErrors = 0;
-      if (player) {
-        player.play().catch(e => console.warn("Auto-play failed:", e));
-      }
     },
 
     handleMetadataLoaded() {
       this.show_music_loading = false;
-      if (this.is_streaming) {
-        const audio = document.getElementById("player");
-        const now = Date.now();
-        const EPOCH = 1700000000000;
-        const HOUR_MS = 60 * 60 * 1000;
-
-        const passedSeconds = ((now - EPOCH) % HOUR_MS) / 1000;
-        if (audio.duration && isFinite(audio.duration)) {
-          audio.currentTime = passedSeconds % audio.duration;
-        }
+      const audio = this.$refs.playerRef;
+      if (!audio) return;
+      if (this.is_streaming && this.streamShouldSeek) {
+        this.streamShouldSeek = false;
+        this.syncStreamPosition(audio);
       }
     },
 
@@ -400,7 +536,7 @@ export default {
       this.stations[targetIndex]
         .listMusic()
         .then((musics) => {
-          if (this.currentLoadId !== loadId) return;
+          if (this.currentLoadId !== loadId || this.isUnmounted) return;
           if (!musics || musics.length === 0) {
             throw new Error("این ایستگاه در حال حاضر آهنگی ندارد.");
           }
@@ -408,37 +544,30 @@ export default {
           let newMusicPos = rnd(musics.length);
           let newMusic = musics[newMusicPos];
 
-          this.preloadBg(targetIndex)
+          return this.preloadBg(targetIndex)
             .then((bgUrl) => {
-              if (this.currentLoadId !== loadId) return;
+              if (this.currentLoadId !== loadId || this.isUnmounted) return;
 
               this.current_station_position_num = targetIndex;
               this.pending_station_position_num = null;
               this.musics = musics;
               this.current_music_position_num = newMusicPos;
               this.current_music = newMusic;
-              
-              const player = document.getElementById("player");
+              this.resetProgressRing();
+
+              const player = this.$refs.playerRef;
               if (player) {
                 player.src = newMusic.url;
+                this.playAudioSafe(player);
               }
               if (bgUrl) {
-                document.body.style.backgroundImage = `url(${bgUrl})`;
+                this.bgUrl = bgUrl;
               }
               this.show_loading = false;
-              this.consecutiveAudioErrors = 0;
-              if (player) {
-                player.play().catch(e => console.warn("Auto-play failed:", e));
-              }
-            })
-            .catch(err => {
-              if (this.currentLoadId !== loadId) return;
-              this.show_loading = false;
-              this.handleHTTPError(err);
             });
         })
         .catch((err) => {
-          if (this.currentLoadId !== loadId) return;
+          if (this.currentLoadId !== loadId || this.isUnmounted) return;
           this.show_loading = false;
           this.handleHTTPError(err);
         });
@@ -451,12 +580,16 @@ export default {
       return this.stations[index]
         .getBackgroundUrl()
         .then((bg) => {
+          if (!bg) return defaultBg;
+          const isVideo = /\.(webm|mp4)(\?.*)?$/i.test(bg);
+          const saveData = typeof navigator !== "undefined" && navigator.connection && navigator.connection.saveData;
+          if (isVideo || saveData) {
+            return bg;
+          }
           return new Promise((resolve) => {
             const img = new Image();
-            img.onload = () => {
-              resolve(bg);
-            };
-            img.onerror = () => resolve(bg); // resolve anyway to not block
+            img.onload = () => resolve(bg);
+            img.onerror = () => resolve(bg);
             img.src = bg;
           });
         });
@@ -464,28 +597,29 @@ export default {
 
     toggleFullscreen() {
       if (!document.fullscreenElement) {
-        document.documentElement.requestFullscreen().catch(err => {
+        document.documentElement.requestFullscreen().catch((err) => {
           console.error(`Error attempting to enable fullscreen: ${err.message}`);
         });
-      } else {
-        if (document.exitFullscreen) {
-          document.exitFullscreen();
-        }
+      } else if (document.exitFullscreen) {
+        document.exitFullscreen();
       }
     },
 
     handleFullscreenChange() {
       this.isFullscreen = !!document.fullscreenElement;
       if (this.isFullscreen) {
-        document.body.classList.add('is-fullscreen');
+        document.body.classList.add("is-fullscreen");
       } else {
-        document.body.classList.remove('is-fullscreen');
+        document.body.classList.remove("is-fullscreen");
       }
     },
 
     playNext() {
+      if (this.isUnmounted) return;
       if (this.is_streaming) {
-        setTimeout(() => this.startStream(), 1000);
+        setTimeout(() => {
+          if (!this.isUnmounted && this.is_streaming) this.startStream();
+        }, 1000);
         return;
       }
 
@@ -499,81 +633,120 @@ export default {
       }
       this.current_music_position_num = rm;
       this.current_music = this.musics[this.current_music_position_num];
-      
-      const player = document.getElementById("player");
+      this.resetProgressRing();
+
+      const player = this.$refs.playerRef;
       if (player && this.current_music) {
         player.src = this.current_music.url;
-        player.play().catch(e => console.warn("Auto-play failed:", e));
+        this.playAudioSafe(player);
       }
     },
 
     playPause() {
-      let ply = document.getElementById("player");
+      const ply = this.$refs.playerRef;
+      if (!ply) return;
       if (this.played) {
         ply.pause();
       } else {
-        ply.play().catch(e => console.warn("Play failed:", e));
+        this.playAudioSafe(ply);
       }
     },
 
     initRadio() {
+      this.is_streaming = false;
+      this.pending_station_position_num = null;
+      this.pendingStreamStart = false;
       this.show_loading = true;
       this.errorMessage = null;
+      const loadId = Date.now();
+      this.currentLoadId = loadId;
 
-      let radio = new Radio();
-      radio.listStation()
+      const radio = new Radio();
+      let currentMusicsRef = [];
+
+      radio
+        .listStation()
         .then((station_list) => {
+          if (this.currentLoadId !== loadId || this.isUnmounted) return;
           this.stations = station_list;
           if (!station_list || station_list.length === 0) {
             throw new Error("هیچ ایستگاه رادیویی در دسترس نیست.");
           }
-          
+
           if (this.current_station_position_num === null) {
             this.current_station_position_num = rnd(this.stations.length);
           }
 
-          // Fetch music for all stations in background
-          Promise.all(
-            station_list.map((s) => 
-              s.listMusic().catch(err => {
-                console.warn(`Failed to fetch music for station ${s.name} during initialization:`, err);
-                return [];
-              })
-            )
-          ).then((results) => {
-            this.all_musics = [];
-            results.forEach((musics) => {
-              if (Array.isArray(musics)) {
-                this.all_musics.push(...musics);
-              }
-            });
-          });
-
-          // Fetch music for current station
-          return station_list[this.current_station_position_num].listMusic();
+          // Fetch music for current station first
+          return station_list[this.current_station_position_num].listMusic().then((musics) => ({
+            station_list,
+            musics,
+          }));
         })
-        .then((musics) => {
+        .then((payload) => {
+          if (!payload || this.currentLoadId !== loadId || this.isUnmounted) return;
+          const { station_list, musics } = payload;
           if (!musics || musics.length === 0) {
             throw new Error("هیچ آهنگی برای ایستگاه فعلی پیدا نشد.");
           }
+          currentMusicsRef = musics;
           this.musics = musics;
           this.current_music_position_num = rnd(musics.length);
           this.current_music = musics[this.current_music_position_num];
 
+          // Fetch remaining stations in background for Stream mode (cached via localStorage/ETag)
+          Promise.all(
+            station_list.map((s, idx) =>
+              idx === this.current_station_position_num
+                ? Promise.resolve(currentMusicsRef)
+                : s.listMusic().catch((err) => {
+                    console.warn(`Failed to fetch music for station ${s.name} during initialization:`, err);
+                    return [];
+                  })
+            )
+          ).then((results) => {
+            if (this.isUnmounted) return;
+            const uniqueByUrl = new Map();
+            results.forEach((list) => {
+              if (Array.isArray(list)) {
+                list.forEach((track) => {
+                  if (track && track.url && !uniqueByUrl.has(track.url)) {
+                    uniqueByUrl.set(track.url, track);
+                  }
+                });
+              }
+            });
+            const canonical = Array.from(uniqueByUrl.values()).sort((a, b) =>
+              a.url.localeCompare(b.url)
+            );
+            this.all_musics = canonical;
+            if (this.pendingStreamStart) {
+              if (canonical.length > 0) {
+                this.startStream();
+              } else {
+                this.pendingStreamStart = false;
+                this.pending_station_position_num = null;
+                this.show_loading = false;
+                this.errorMessage = "هیچ آهنگی برای پخش زنده پیدا نشد.";
+              }
+            }
+          });
+
           return this.preloadBg(this.current_station_position_num);
         })
         .then((bgUrl) => {
-          const player = document.getElementById("player");
+          if (this.currentLoadId !== loadId || this.isUnmounted) return;
+          const player = this.$refs.playerRef;
           if (player && this.current_music) {
             player.src = this.current_music.url;
           }
           if (bgUrl) {
-            document.body.style.backgroundImage = `url(${bgUrl})`;
+            this.bgUrl = bgUrl;
           }
           this.show_loading = false;
-          this.consecutiveAudioErrors = 0;
         })
         .catch((err) => {
+          if (this.currentLoadId !== loadId || this.isUnmounted) return;
           console.error("Initialization error:", err);
           this.show_loading = false;
           this.handleHTTPError(err);
@@ -598,23 +771,54 @@ export default {
     },
 
     handleAudioError(e) {
+      if (this.isUnmounted) return;
       console.error("Audio player error:", e);
       this.consecutiveAudioErrors++;
-      
+
       if (this.consecutiveAudioErrors >= 3) {
         this.show_music_loading = false;
         this.show_loading = false;
         this.played = false;
+        this.stoppedByError = true;
+        this.clearStreamSlotTimer();
         this.errorMessage = "پخش موسیقی با خطا مواجه شد. ایستگاه یا منابع صوتی ممکن است موقتاً در دسترس نباشند.";
       } else {
-        // Try playing next song after a delay
-        setTimeout(() => {
-          this.playNext();
+        if (this.errorRetryTimer) {
+          clearTimeout(this.errorRetryTimer);
+        }
+        this.errorRetryTimer = setTimeout(() => {
+          this.errorRetryTimer = null;
+          if (!this.isUnmounted) {
+            this.playNext();
+          }
         }, 1500);
       }
     },
 
+    handleVisibilityChange() {
+      const video = this.$refs.bgVideoRef;
+      if (!video) return;
+      const reducedMotion =
+        typeof window !== "undefined" &&
+        window.matchMedia &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (document.hidden || reducedMotion) {
+        video.pause();
+      } else {
+        video.play().catch(() => {});
+      }
+    },
+
+    handleOnline() {
+      if (this.stoppedByError && !this.isUnmounted) {
+        this.stoppedByError = false;
+        this.retryLastAction();
+      }
+    },
+
     retryLastAction() {
+      this.consecutiveAudioErrors = 0;
+      this.stoppedByError = false;
       if (!this.stations) {
         this.initRadio();
       } else if (this.is_streaming) {
@@ -629,24 +833,42 @@ export default {
     scrollStations(direction) {
       const container = this.$refs.stationsContainer;
       if (container) {
-        const scrollAmount = direction === 'left' ? -120 : 120;
-        container.scrollBy({ left: scrollAmount, behavior: 'smooth' });
+        const scrollAmount = direction === "left" ? -120 : 120;
+        container.scrollBy({ left: scrollAmount, behavior: "smooth" });
       }
     },
   },
   mounted() {
-    this.volumeArray = [getVol() * 100];
-    setTimeout(() => {
-      let player = document.getElementById("player");
-      if (player) player.volume = getVol();
-    }, 100);
+    const vol = getVol();
+    this.volumeArray = [Math.round(vol * 100)];
+    this.$nextTick(() => {
+      const player = this.$refs.playerRef;
+      if (player) player.volume = vol;
+    });
 
-    document.addEventListener('fullscreenchange', this.handleFullscreenChange);
+    document.addEventListener("fullscreenchange", this.handleFullscreenChange);
+    document.addEventListener("visibilitychange", this.handleVisibilityChange);
+    window.addEventListener("online", this.handleOnline);
 
     this.initRadio();
   },
   beforeUnmount() {
-    document.removeEventListener('fullscreenchange', this.handleFullscreenChange);
+    this.isUnmounted = true;
+    this.currentLoadId = null;
+    this.clearStreamSlotTimer();
+    if (this.errorRetryTimer) {
+      clearTimeout(this.errorRetryTimer);
+      this.errorRetryTimer = null;
+    }
+    const player = this.$refs.playerRef;
+    if (player) {
+      player.pause();
+      player.removeAttribute("src");
+      player.load();
+    }
+    document.removeEventListener("fullscreenchange", this.handleFullscreenChange);
+    document.removeEventListener("visibilitychange", this.handleVisibilityChange);
+    window.removeEventListener("online", this.handleOnline);
   },
 };
 </script>
